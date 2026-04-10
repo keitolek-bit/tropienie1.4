@@ -1,0 +1,333 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet/dist/leaflet.css"/>
+
+  <style>
+    html, body {
+      height: 100%;
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, sans-serif;
+    }
+
+    #map {
+      height: 100%;
+      width: 100%;
+    }
+
+    /* START / STOP */
+    .main-controls {
+      position: absolute;
+      bottom: 20px;
+      left: 20px;
+      z-index: 1000;
+      display: flex;
+      gap: 10px;
+    }
+
+    .main-controls button {
+      padding: 12px 16px;
+      border: none;
+      border-radius: 12px;
+      font-weight: 600;
+      color: white;
+      cursor: pointer;
+    }
+
+    .start { background: #34C759; }
+    .stop  { background: #FF3B30; }
+
+    /* FAB */
+    .fab {
+      position: absolute;
+      bottom: 20px;
+      right: 20px;
+      width: 60px;
+      height: 60px;
+      background: #007AFF;
+      color: white;
+      font-size: 30px;
+      border-radius: 50%;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 1000;
+      box-shadow: 0 6px 15px rgba(0,0,0,0.3);
+      cursor: pointer;
+      border: none;
+    }
+
+    .fab-menu {
+      position: absolute;
+      bottom: 90px;
+      right: 20px;
+      display: none;
+      flex-direction: column;
+      gap: 8px;
+      z-index: 1000;
+    }
+
+    .fab-menu.open {
+      display: flex;
+    }
+
+    .fab-menu button {
+      background: rgba(255,255,255,0.95);
+      border-radius: 10px;
+      padding: 10px 14px;
+      border: none;
+      cursor: pointer;
+      font-size: 14px;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.15);
+    }
+
+    /* MENU */
+    .menu-btn {
+      position: absolute;
+      top: 15px;
+      left: 15px;
+      background: rgba(255,255,255,0.9);
+      padding: 10px 14px;
+      border-radius: 10px;
+      z-index: 1000;
+      cursor: pointer;
+      border: none;
+      font-size: 16px;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.15);
+    }
+
+    .top-menu {
+      position: absolute;
+      top: 60px;
+      left: 15px;
+      display: none;
+      flex-direction: column;
+      gap: 6px;
+      z-index: 1000;
+    }
+
+    .top-menu.open {
+      display: flex;
+    }
+
+    .top-menu button {
+      background: white;
+      border-radius: 10px;
+      padding: 10px 14px;
+      border: none;
+      cursor: pointer;
+      font-size: 14px;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.15);
+    }
+
+    /* HUD */
+    #hud {
+      position: absolute;
+      top: 15px;
+      right: 15px;
+      background: rgba(0,0,0,0.6);
+      color: white;
+      padding: 10px 14px;
+      border-radius: 12px;
+      font-size: 14px;
+      line-height: 1.6;
+      z-index: 1000;
+    }
+  </style>
+</head>
+
+<body>
+
+<div id="map"></div>
+
+<!-- HUD -->
+<div id="hud">
+  📏 0 m<br>
+  📍 0 pkt
+</div>
+
+<!-- START / STOP -->
+<div class="main-controls">
+  <button class="start" onclick="startTracking()">▶️ Start</button>
+  <button class="stop"  onclick="stopTracking()">⏹️ Stop</button>
+</div>
+
+<!-- FAB -->
+<button class="fab" id="fab" onclick="toggleFAB()">➕</button>
+
+<div class="fab-menu" id="fabMenu">
+  <button onclick="addMarker('kałuża')">💧 Kałuża</button>
+  <button onclick="addMarker('zmiana')">🌍 Zmiana</button>
+  <button onclick="addMarker('przedmiot')">🦴 Przedmiot</button>
+</div>
+
+<!-- MENU -->
+<button class="menu-btn" onclick="toggleMenu()">☰</button>
+
+<div class="top-menu" id="topMenu">
+  <button onclick="clearPath()">🧹 Reset</button>
+  <button onclick="exportGPX()">📤 Eksport</button>
+  <button onclick="showAnalysis()">📊 Analiza</button>
+</div>
+
+<script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
+
+<script>
+  let map = L.map('map').setView([52.2, 15.3], 13);
+
+  L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', {
+    attribution: '© OpenTopoMap contributors'
+  }).addTo(map);
+
+  let path          = [];
+  let markers       = [];
+  let polyline      = L.polyline(path, { color: '#FF3B30', weight: 4 }).addTo(map);
+  let watchId       = null;
+  let lastPosition  = null;
+  let totalDistance = 0;
+  let fabOpen       = false;
+  let menuOpen      = false;
+
+  // Haversine distance in metres
+  function getDistance(a, b) {
+    const R    = 6371000;
+    const toRad = x => x * Math.PI / 180;
+    const dLat = toRad(b[0] - a[0]);
+    const dLng = toRad(b[1] - a[1]);
+    const lat1 = toRad(a[0]);
+    const lat2 = toRad(b[0]);
+    const aVal = Math.sin(dLat/2)**2 +
+                 Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLng/2)**2;
+    return R * 2 * Math.atan2(Math.sqrt(aVal), Math.sqrt(1 - aVal));
+  }
+
+  // ▶️ START
+  function startTracking() {
+    if (watchId !== null) return;
+
+    document.getElementById('fab').style.display = 'flex';
+
+    watchId = navigator.geolocation.watchPosition(position => {
+      const lat   = position.coords.latitude;
+      const lng   = position.coords.longitude;
+      const point = [lat, lng];
+
+      lastPosition = point;
+
+      if (path.length > 0) {
+        totalDistance += getDistance(path[path.length - 1], point);
+      }
+
+      path.push(point);
+      polyline.setLatLngs(path);
+      map.setView(point);
+      updateHUD();
+
+    }, err => alert(err.message), { enableHighAccuracy: true });
+  }
+
+  // ⏹️ STOP
+  function stopTracking() {
+    if (watchId !== null) {
+      navigator.geolocation.clearWatch(watchId);
+      watchId = null;
+    }
+    document.getElementById('fab').style.display = 'none';
+    // Close FAB menu if open
+    fabOpen = false;
+    document.getElementById('fabMenu').classList.remove('open');
+  }
+
+  // ➕ FAB toggle
+  function toggleFAB() {
+    fabOpen = !fabOpen;
+    document.getElementById('fabMenu').classList.toggle('open', fabOpen);
+  }
+
+  // ☰ Menu toggle
+  function toggleMenu() {
+    menuOpen = !menuOpen;
+    document.getElementById('topMenu').classList.toggle('open', menuOpen);
+  }
+
+  // 📍 Add marker at current position
+  function addMarker(type) {
+    if (!lastPosition) {
+      alert('Brak pozycji GPS.');
+      return;
+    }
+
+    const config = {
+      'kałuża':   { icon: '💧', color: '#007AFF' },
+      'zmiana':   { icon: '🌍', color: '#34C759' },
+      'przedmiot':{ icon: '🦴', color: '#FF9500' }
+    }[type];
+
+    const icon = L.divIcon({
+      html: `<div style="
+        background:${config.color};
+        width:32px;height:32px;
+        border-radius:50%;
+        display:flex;
+        align-items:center;
+        justify-content:center;
+        font-size:16px;
+        box-shadow:0 2px 6px rgba(0,0,0,0.3);
+      ">${config.icon}</div>`,
+      className: '',
+      iconSize: [32, 32]
+    });
+
+    const marker = L.marker(lastPosition, { icon }).addTo(map);
+    markers.push(marker);
+    updateHUD();
+
+    // Close FAB after adding
+    fabOpen = false;
+    document.getElementById('fabMenu').classList.remove('open');
+  }
+
+  // 🧹 Reset
+  function clearPath() {
+    path          = [];
+    totalDistance = 0;
+    polyline.setLatLngs(path);
+    markers.forEach(m => map.removeLayer(m));
+    markers = [];
+    updateHUD();
+  }
+
+  // 📤 GPX export
+  function exportGPX() {
+    if (path.length === 0) {
+      alert('Brak trasy do eksportu.');
+      return;
+    }
+    let gpx = `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1"><trk><trkseg>\n`;
+    path.forEach(p => {
+      gpx += `  <trkpt lat="${p[0]}" lon="${p[1]}"></trkpt>\n`;
+    });
+    gpx += `</trkseg></trk></gpx>`;
+
+    const blob = new Blob([gpx], { type: 'application/gpx+xml' });
+    const a    = document.createElement('a');
+    a.href     = URL.createObjectURL(blob);
+    a.download = 'trasa.gpx';
+    a.click();
+  }
+
+  // 📊 Analysis
+  function showAnalysis() {
+    alert(`Długość: ${Math.round(totalDistance)} m\nPunkty: ${markers.length}`);
+  }
+
+  // HUD update
+  function updateHUD() {
+    document.getElementById('hud').innerHTML =
+      `📏 ${Math.round(totalDistance)} m<br>📍 ${markers.length} pkt`;
+  }
+</script>
+
+</body>
+</html>
